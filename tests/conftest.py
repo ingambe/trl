@@ -24,6 +24,9 @@ from unittest.mock import Mock
 import pytest
 import torch
 from accelerate import Accelerator
+from tokenizers import Tokenizer
+from tokenizers.models import WordLevel
+from transformers import LlamaConfig, LlamaForCausalLM, PreTrainedTokenizerFast
 from transformers.utils import is_peft_available, is_torch_xpu_available
 
 from trl.generation.vllm_generation import VLLMGeneration
@@ -310,3 +313,20 @@ def vllm_generation(monkeypatch):
     generation = VLLMGeneration(torch.nn.Linear(1, 1), Accelerator(cpu=True), None)
     generation.llm = Mock()
     return generation
+
+
+@pytest.fixture
+def tiny_llama(tmp_path_factory):
+    """Tiny untied Llama model and word-level tokenizer, built locally."""
+    config = LlamaConfig(
+        vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2
+    )
+    # Colocated vLLM reads the checkpoint config
+    config._name_or_path = str(tmp_path_factory.mktemp("tiny_llama"))
+    config.save_pretrained(config._name_or_path)
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=Tokenizer(WordLevel({"<pad>": 0, "<eos>": 1, "a": 2}, unk_token="a")),
+        pad_token="<pad>",
+        eos_token="<eos>",
+    )
+    return LlamaForCausalLM(config), tokenizer
