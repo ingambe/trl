@@ -17,7 +17,7 @@
 import logging
 import math
 import os
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from typing import TYPE_CHECKING
 
 import torch
@@ -636,14 +636,16 @@ class VLLMGeneration:
                     for name, param in self._iter_named_params()
                 ]
             if accelerator.is_main_process:
-                self.vllm_client.update_named_params(self._weight_metadata, self._iter_named_params())
+                with closing(self._iter_named_params()) as params:
+                    self.vllm_client.update_named_params(self._weight_metadata, params)
             else:
                 for _ in self._iter_named_params():  # take part in the gather collectives
                     pass
         elif self.mode == "colocate":
             if is_vllm_available(min_version="0.36.0"):
                 self.llm.start_weight_update()
-                self.llm.update_weights({"update_info": {"weights": self._iter_named_params()}})
+                with closing(self._iter_named_params()) as params:
+                    self.llm.update_weights({"update_info": {"weights": params}})
                 self.llm.finish_weight_update()
             else:
                 # `reload_weights` runs `start_reload` / `finish_reload` around `model.load_weights`, and the finishing
@@ -651,7 +653,8 @@ class VLLMGeneration:
                 # directly skips it, which overwrites rearranged expert weights (Blackwell FlashInfer MoE) with their
                 # checkpoint layout. See https://github.com/vllm-project/vllm/pull/57011
                 model_runner = self.llm.llm_engine.model_executor.driver_worker.model_runner
-                model_runner.reload_weights(weights_iterator=self._iter_named_params(), is_checkpoint_format=True)
+                with closing(self._iter_named_params()) as params:
+                    model_runner.reload_weights(weights_iterator=params, is_checkpoint_format=True)
 
         # Reset cache on vLLM
         if self.mode == "server" and accelerator.is_main_process:
