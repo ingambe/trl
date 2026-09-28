@@ -318,6 +318,7 @@ def vllm_generation(monkeypatch):
     monkeypatch.setattr(VLLMGeneration, "_init_vllm", lambda self: None)
     generation = VLLMGeneration(torch.nn.Linear(1, 1), Accelerator(cpu=True), None)
     generation.llm = Mock()
+    generation._llm_kv_cache_sleeping = False
     return generation
 
 
