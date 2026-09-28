@@ -612,6 +612,7 @@ class VLLMGeneration:
                     with self._dist.gather_params([param]):
                         yield name, param.data
 
+
     def sync_weights(self):
         """Synchronize model weights to vLLM.
 
@@ -631,16 +632,16 @@ class VLLMGeneration:
             # The server must know every tensor it is about to receive before the first one is broadcast, so the
             # parameters are walked once to collect their metadata, and streamed on subsequent passes.
             if self._weight_metadata is None:
-                self._weight_metadata = [
-                    (name, str(param.dtype).removeprefix("torch."), list(param.shape))
-                    for name, param in self._iter_named_params()
-                ]
-            if accelerator.is_main_process:
                 with closing(self._iter_named_params()) as params:
+                    self._weight_metadata = [
+                        (name, str(param.dtype).removeprefix("torch."), list(param.shape)) for name, param in params
+                    ]
+            with closing(self._iter_named_params()) as params:
+                if accelerator.is_main_process:
                     self.vllm_client.update_named_params(self._weight_metadata, params)
-            else:
-                for _ in self._iter_named_params():  # take part in the gather collectives
-                    pass
+                else:
+                    for _ in params:  # take part in the gather collectives
+                        pass
         elif self.mode == "colocate":
             if is_vllm_available(min_version="0.36.0"):
                 self.llm.start_weight_update()
