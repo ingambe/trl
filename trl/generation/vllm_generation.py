@@ -632,6 +632,8 @@ class VLLMGeneration:
         # vLLM's trainer-side engine, which streams the weights (server: vLLM >= 0.33, colocate: vLLM >= 0.36). Created
         # on the first sync, for the same reason.
         self._weight_transfer_engine = None
+        # Set during a weight sync, so a failed one is retried before generating
+        self._weights_dirty = False
 
         if is_peft_model(model):
             # The weight sync sends vLLM the base weights with the LoRA deltas merged in, which other PEFT methods and
@@ -994,6 +996,7 @@ class VLLMGeneration:
 
         Handles FSDP, DeepSpeed, PEFT weight synchronization.
         """
+        self._weights_dirty = True
         # Wake up vLLM weights before loading to ensure device memory is mapped. Without this, load_weights() writes to
         # freed/unmapped memory when sleep mode is active, which crashes on backends with strict physical memory
         # management (e.g., Ascend NPU). See https://github.com/huggingface/trl/issues/5142
@@ -1031,6 +1034,7 @@ class VLLMGeneration:
             self._lora_version = version
             self.lora_name = lora_name
             # A new adapter name is a new prefix cache namespace, so the cache needs no reset
+            self._weights_dirty = False
             return
 
         if is_vllm_available(min_version="0.36.0" if self.mode == "colocate" else "0.33.0"):
@@ -1067,6 +1071,7 @@ class VLLMGeneration:
         elif self.mode == "colocate":
             self.llm.reset_prefix_cache()
             self.llm.llm_engine.reset_encoder_cache()
+        self._weights_dirty = False
 
     def _place_features(self, features: dict | None, prompt_ids: list[int]) -> dict | None:
         """Point the image features at the image tokens of `prompt_ids`.
@@ -1139,7 +1144,8 @@ class VLLMGeneration:
 
         # Sleep level 2 discards the weights, so waking up isn't enough: they must be re-pushed from the training
         # model
-        if self.mode == "colocate" and self.enable_sleep_mode and self._llm_weights_sleeping:
+        # A sync that failed midway left the weights partially updated, so it is retried too
+        if self._weights_dirty or (self.mode == "colocate" and self.enable_sleep_mode and self._llm_weights_sleeping):
             self.sync_weights()
 
         # Generate completions using vLLM: gather all prompts and use them in a single call in the main process
