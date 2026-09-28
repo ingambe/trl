@@ -19,7 +19,7 @@ import logging
 import math
 import os
 import shutil
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from fnmatch import fnmatchcase
 from functools import cached_property
 from typing import TYPE_CHECKING
@@ -1045,7 +1045,8 @@ class VLLMGeneration:
                     for name, param in self._iter_named_params()
                 ]
             if accelerator.is_main_process:
-                self.vllm_client.update_named_params(self._weight_metadata, self._iter_named_params())
+                with closing(self._iter_named_params()) as params:
+                    self.vllm_client.update_named_params(self._weight_metadata, params)
             else:
                 for _ in self._iter_named_params():  # take part in the gather collectives
                     pass
@@ -1055,7 +1056,8 @@ class VLLMGeneration:
             # skips it, which overwrites rearranged expert weights (Blackwell FlashInfer MoE) with their checkpoint
             # layout. See https://github.com/vllm-project/vllm/pull/57011
             model_runner = self.llm.llm_engine.model_executor.driver_worker.model_runner
-            model_runner.reload_weights(weights_iterator=self._iter_named_params(), is_checkpoint_format=True)
+            with closing(self._iter_named_params()) as params:
+                model_runner.reload_weights(weights_iterator=params, is_checkpoint_format=True)
 
         # Reset cache on vLLM
         if self.mode == "server" and accelerator.is_main_process:
