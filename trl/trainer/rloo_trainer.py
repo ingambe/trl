@@ -1259,22 +1259,20 @@ class RLOOTrainer(_BaseTrainer):
                         }
                         for batch in generation_batches
                     ]
-                self._buffered_inputs = [unsplit_pixel_values_by_grid(batch) for batch in generation_batches]
-                # The generation batch is padded to its longest completion: drop each batch's trailing completion
-                # columns that are padding in all its rows, so that a batch is sized by its own longest completion
-                for batch in self._buffered_inputs:
-                    used = batch["completion_mask"].any(dim=0).nonzero()
-                    length = int(used[-1]) + 1 if len(used) else 1
+                # Crop the completion columns that are padding in every row of the micro-batch
+                for batch in generation_batches:
+                    # Truncated completions can have an all-zero mask but still hold tokens (such as image placeholders)
+                    completion_length = max(int(batch["completion_lengths"].max()), 1)
                     if self.pad_to_multiple_of is not None:
-                        length = -(-length // self.pad_to_multiple_of) * self.pad_to_multiple_of
-                    excess = batch["completion_ids"].size(1) - length
-                    if excess > 0:
-                        for key in ("completion_ids", "completion_mask"):
-                            if key in batch:
-                                batch[key] = batch[key][:, :length]
-                        for key in ("token_type_ids", "mm_token_type_ids"):  # span the prompt and the completion
-                            if key in batch:
-                                batch[key] = batch[key][:, :-excess]
+                        completion_length = (
+                            math.ceil(completion_length / self.pad_to_multiple_of) * self.pad_to_multiple_of
+                        )
+                    for key in ["completion_ids", "completion_mask"]:
+                        batch[key] = batch[key][:, :completion_length]
+                    for key in ["token_type_ids", "mm_token_type_ids"]:  # span the prompt and the completion
+                        if key in batch:
+                            batch[key] = batch[key][:, : batch["prompt_ids"].size(1) + completion_length]
+                self._buffered_inputs = [unsplit_pixel_values_by_grid(batch) for batch in generation_batches]
             inputs = self._buffered_inputs[self._step % self.args.steps_per_generation]
         else:
             # In evaluation, there is neither batch grouping for generation, nor multiple iterations, hence
@@ -1928,6 +1926,7 @@ class RLOOTrainer(_BaseTrainer):
             "prompt_mask": prompt_mask,
             "completion_ids": completion_ids,
             "completion_mask": completion_mask,
+            "completion_lengths": torch.tensor([len(ids) for ids in completion_ids_list], device=device),
             "old_logps": old_logps,
             "advantages": advantages,
         }
