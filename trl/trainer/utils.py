@@ -2163,6 +2163,15 @@ def add_fused_lm_head(
             hidden_states = hidden_states.to(lm_head.weight.device)
             labels = labels.to(lm_head.weight.device)
             mask = labels != -100
+            # On Triton devices, only the valid positions are scored. Elsewhere (e.g., Neuron), the number of valid positions
+            # would change the tile shapes on every batch and trigger a recompilation, so every position is scored instead.
+            compact = _use_triton(hidden_states.device)
+            if compact:
+                hidden_states = hidden_states[mask]
+                labels = labels[mask]
+            else:
+                hidden_states = hidden_states.reshape(-1, hidden_states.size(-1))
+                labels = labels.clamp(min=0).reshape(-1)
             autocast_ctx = nullcontext()
             if cast_lm_head_to_fp32:
                 hidden_states = hidden_states.float()
@@ -2183,9 +2192,6 @@ def add_fused_lm_head(
                     "`fused_lm_head=True` supports only LoRA and rsLoRA on a linear `lm_head`. "
                     "Remove or disable the unsupported `lm_head` adapter, or use a supported LoRA configuration."
                 )
-            # On Triton devices, only the valid positions are scored. Elsewhere (e.g., Neuron), the number of valid positions
-            # would change the tile shapes on every batch and trigger a recompilation, so every position is scored instead.
-            compact = _use_triton(hidden_states.device)
             if support_ids is not None:
                 support_ids = support_ids.to(lm_head.weight.device)
                 support_ids = (
@@ -2194,14 +2200,12 @@ def add_fused_lm_head(
             if score_ids is not None:
                 score_ids = score_ids.to(lm_head.weight.device)
                 score_ids = score_ids[mask] if compact else score_ids.masked_fill(~mask.unsqueeze(-1), 0).flatten(0, 1)
-            flat_hidden = hidden_states[mask] if compact else hidden_states.reshape(-1, hidden_states.size(-1))
-            flat_labels = labels[mask] if compact else labels.clamp(min=0).reshape(-1)
             if use_adapter_path:
                 with autocast_ctx:
                     per_token = _chunked_adapter_logprobs(
-                        flat_hidden,
+                        hidden_states,
                         lm_head,
-                        flat_labels,
+                        labels,
                         temperature,
                         _ADAPTER_LOGPROB_CHUNK_SIZE,
                         final_logit_softcapping,
@@ -2222,10 +2226,10 @@ def add_fused_lm_head(
                         bias = bias.full_tensor()
                 with autocast_ctx, maybe_gather_lm_head_ctx(weight, bias):
                     per_token = _ChunkedLogProbFunction.apply(
-                        flat_hidden,
+                        hidden_states,
                         weight,
                         bias,
-                        flat_labels,
+                        labels,
                         temperature,
                         _CHUNKED_LOGPROB_CHUNK_SIZE,
                         final_logit_softcapping,
