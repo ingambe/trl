@@ -2001,19 +2001,18 @@ class DistillationTrainer(_BaseTrainer):
                 )
                 keys = steps * (generation_batch["completion_mask"].size(1) + 1) + lengths
                 generation_batch = permute_sequence_dict(generation_batch, keys.argsort(stable=True).cpu())
-                self._buffered_inputs = split_tensor_dict(generation_batch, self.args.gradient_accumulation_steps)
-                # The generation batch is padded to its longest completion: drop each batch's trailing completion
-                # columns that are padding in all its rows, so that a batch is sized by its own longest completion
-                for batch in self._buffered_inputs:
-                    used = batch["completion_mask"].any(dim=0).nonzero()
-                    length = int(used[-1]) + 1 if len(used) else 1
+                generation_batches = split_tensor_dict(generation_batch, self.args.gradient_accumulation_steps)
+                # Crop the completion columns that are padding in every row of the micro-batch
+                for batch in generation_batches:
+                    completion_length = max(int(batch["completion_mask"].sum(1).max()), 1)
                     if self.pad_to_multiple_of is not None:
-                        length = -(-length // self.pad_to_multiple_of) * self.pad_to_multiple_of
-                    excess = batch["completion_ids"].size(1) - length
-                    if excess > 0:
-                        for key in ("completion_ids", "completion_mask", "tool_mask"):
-                            if key in batch:
-                                batch[key] = batch[key][:, :length]
+                        completion_length = (
+                            math.ceil(completion_length / self.pad_to_multiple_of) * self.pad_to_multiple_of
+                        )
+                    for key in ["completion_ids", "completion_mask", "tool_mask"]:
+                        if key in batch:
+                            batch[key] = batch[key][:, :completion_length]
+                self._buffered_inputs = generation_batches
             inputs = self._buffered_inputs[self._step % self.args.gradient_accumulation_steps]
         else:
             # In evaluation, there is neither batch grouping for generation, nor multiple iterations, hence
