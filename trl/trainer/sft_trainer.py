@@ -1640,6 +1640,7 @@ class SFTTrainer(_BaseTrainer):
             if self._is_vision_dataset:
                 self._signature_columns = [
                     "messages",
+                    self.args.dataset_text_field,
                     "prompt",
                     "completion",
                     "image",
