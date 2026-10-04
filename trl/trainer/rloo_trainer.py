@@ -31,7 +31,7 @@ import torch
 import torch.utils.data
 import transformers
 from accelerate.logging import get_logger
-from accelerate.utils import gather, gather_object, is_peft_model, set_seed
+from accelerate.utils import gather, gather_object, is_peft_model, send_to_device, set_seed
 from datasets import Dataset, DatasetDict, IterableDataset, IterableDatasetDict
 from packaging.version import Version
 from torch import nn
@@ -1310,8 +1310,10 @@ class RLOOTrainer(_BaseTrainer):
                         )
                     for key in ["completion_ids", "completion_mask"]:
                         batch[key] = batch[key][:, :completion_length]
-                self._buffered_inputs = generation_batches
-            inputs = self._buffered_inputs[self._step % self.args.steps_per_generation]
+                self._buffered_inputs = [send_to_device(batch, "cpu") for batch in generation_batches]
+            inputs = send_to_device(
+                self._buffered_inputs[self._step % self.args.steps_per_generation], self.accelerator.device
+            )
         else:
             # In evaluation, there is neither batch grouping for generation, nor multiple iterations, hence
             # local generation batch == local eval batch
