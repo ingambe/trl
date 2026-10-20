@@ -1493,12 +1493,17 @@ class RLOOTrainer(_BaseTrainer):
             needs_padding_workaround = Version("5.3.0") <= Version(transformers.__version__) < Version("5.4.0") or (
                 Version(transformers.__version__) < Version("5.3.0") and self.model.config.model_type == "gemma3"
             )
+            # Prompts are repeated `num_generations` times: for text-only models, template and tokenize each distinct
+            # prompt once
+            is_text_only = isinstance(self.processing_class, PreTrainedTokenizerBase)
+            keys = [json.dumps(prompt) for prompt in prompts] if is_text_only else range(len(prompts))
+            unique_prompts = dict(zip(keys, prompts, strict=True))
             # Before transformers 4.57.0, a batch that mixes prompts with and without images drops the image list of
             # the prompts without images, so images and prompts no longer match: tokenize prompts one at a time.
             if Version(transformers.__version__) < Version("4.57.0") and images is not None and not all(images):
-                prompt_groups = [[prompt] for prompt in prompts]
+                prompt_groups = [[prompt] for prompt in unique_prompts.values()]
             else:
-                prompt_groups = [prompts]
+                prompt_groups = [list(unique_prompts.values())]
             prompt_ids = []
             for prompt_group in prompt_groups:
                 tokenized = self.processing_class.apply_chat_template(
@@ -1520,17 +1525,22 @@ class RLOOTrainer(_BaseTrainer):
                     ]
                 else:
                     prompt_ids += tokenized["input_ids"]
+            if is_text_only:
+                index = {key: i for i, key in enumerate(unique_prompts)}
+                prompt_ids = [prompt_ids[index[key]] for key in keys]
         else:
             # Chat prompts should come as messages, but some templates lack what training needs (see the chat templates
             # docs), so prompts are sometimes rendered with the chat template beforehand. They then already start with
             # the BOS token: don't add it twice, see https://huggingface.co/blog/qgallouedec/gotchas-in-tokenizer-behavior#7-chat-template-and-tokenization-dont-compose-due-to-special-tokens
             bos_token = self._tokenizer.bos_token
             add_special_tokens = bos_token is None or not prompts[0].startswith(bos_token)
+            index = {prompt: i for i, prompt in enumerate(dict.fromkeys(prompts))}
             # Pixtral defaults to tensors, which fails on prompts of different lengths (#8853)
             # Some processors pad by default (huggingface/transformers#52162)
             prompt_ids = self.processing_class(
-                text=prompts, return_tensors=None, padding=False, add_special_tokens=add_special_tokens
+                text=list(index), return_tensors=None, padding=False, add_special_tokens=add_special_tokens
             )["input_ids"]
+            prompt_ids = [prompt_ids[index[prompt]] for prompt in prompts]
             images = None
         return prompt_ids, images
 
