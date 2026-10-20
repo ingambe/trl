@@ -1815,6 +1815,7 @@ class RLOOTrainer(_BaseTrainer):
                 images=images,
                 text=prompts_text,
                 padding=True,
+                padding_side="left",
                 return_tensors="pt",
                 add_special_tokens=add_special_tokens,
             )
