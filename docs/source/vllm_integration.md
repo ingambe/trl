@@ -3,7 +3,7 @@
 This document will guide you through the process of using vLLM with TRL for faster generation in online methods like GRPO and Online DPO. We first summarize a tl;dr on how to use vLLM with TRL, and then we will go into the details of how it works under the hood.
 
 > [!WARNING]
-> TRL currently only supports vLLM versions from `0.23.0` to `0.35.x`. Please ensure you have a version in this range installed to avoid compatibility issues.
+> TRL currently only supports vLLM versions from `0.32.0` to `0.35.x`. Please ensure you have a version in this range installed to avoid compatibility issues.
 
 > [!TIP]
 > The following trainers currently support generation with vLLM:
@@ -132,7 +132,7 @@ Only the following are required by TRL:
 | `VLLM_SERVER_DEV_MODE=1` | Exposes the weight-transfer and prefix-cache endpoints used to push the training weights into the server. It also exposes vLLM's other development endpoints, so keep the server on a trusted network. |
 | `--weight-transfer-config '{"backend": "nccl"}'` | Enables the NCCL weight-transfer engine. Use `"ipc"` instead when the trainer and the server share a GPU. |
 | `--logprobs-mode processed_logprobs` | Returns logprobs after temperature scaling and logit processing, which is what the importance sampling correction expects. |
-| `--enable-scale-out` | vLLM 0.30.0 and later, for multimodal prompts and `--return-sampling-mask` only: registers `/v1/chat/completions/render` and `/inference/v1/generate`, which the trainer uses to process images and to get the candidate set of each sampled token. Earlier versions reject the flag. |
+| `--enable-scale-out` | For multimodal prompts and `--return-sampling-mask` only: registers `/v1/chat/completions/render` and `/inference/v1/generate`, which the trainer uses to process images and to get the candidate set of each sampled token. |
 
 Keep vLLM's default `--max-logprobs 20` for generation, or pass the required top-k for teacher scoring (`100` by default). Avoid `-1`: on vLLM 0.34 and later, it makes the extensible KV cache reserve memory for full-vocabulary prompt logprobs.
 
@@ -157,7 +157,7 @@ CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=0 VLLM_SERVER_DEV_MODE=1 vllm 
     --tensor-parallel-size 1 --port 8000 --enforce-eager --model-impl transformers \
     --weight-transfer-config '{"backend": "nccl"}' \
     --logprobs-mode processed_logprobs \
-    --enable-scale-out  # vLLM 0.30.0 and later, drop on earlier versions
+    --enable-scale-out
 ```
 
 ### Modes of using vLLM during training
