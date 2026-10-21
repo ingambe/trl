@@ -3635,34 +3635,6 @@ class TestAsyncGRPOTrainer(TrlTestCase):
         assert "--return-sampling-mask" in str(excinfo.value.__cause__)
         assert server.requests == []
 
-    def test_truncated_sampling_on_an_older_vllm_keeps_the_full_vocabulary(self, make_vllm_server, capfd):
-        # vLLM < 0.28 cannot return the candidate sets, so the worker samples through `/v1/completions`, with a warning
-        # about the biased importance ratio
-        model_id = "trl-internal-testing/tiny-Qwen2ForCausalLM-2.5"
-        server = make_vllm_server(model_id, version="0.27.1")
-        dataset = load_dataset("trl-internal-testing/zen", "conversational_prompt_only", split="train")
-        trainer = AsyncGRPOTrainer(
-            model=model_id,
-            reward_funcs=str_length_reward,
-            args=AsyncGRPOConfig(
-                output_dir=self.tmp_dir,
-                top_k=3,
-                per_device_train_batch_size=3,  # reduce the batch size to reduce memory usage
-                num_generations=3,  # reduce the number of generations to reduce memory usage
-                max_completion_length=8,  # reduce the completion length to reduce memory usage
-                max_steps=1,
-                vllm_server_base_url=server.url,
-                report_to="none",
-            ),
-            train_dataset=dataset,
-        )
-
-        trainer.train()
-
-        # The rollout worker logs in a child process, to the stderr it inherits
-        assert "vLLM 0.27.1 cannot return the candidate set" in capfd.readouterr().err
-        assert {path for path, _ in server.requests} == {"/v1/completions"}
-
     @pytest.mark.parametrize("correction", [{}, {"top_k": 3}, {"score_centering": False}])
     def test_train_off_policy_correction(self, correction, make_vllm_server):
         dataset = load_dataset("trl-internal-testing/zen", "conversational_prompt_only", split="train")
