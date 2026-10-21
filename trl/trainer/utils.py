@@ -1665,7 +1665,8 @@ def _adapter_chunk_outputs(
         vocab = z.shape[-1]
         valid = (chunk_support_ids >= 0) & (chunk_support_ids < vocab)
         in_support = torch.zeros((z.shape[0], vocab), device=z.device, dtype=torch.int8)
-        in_support.scatter_add_(1, chunk_support_ids.clamp(0, vocab - 1), valid.to(torch.int8))
+        # `amax`, not a sum: repeated ids (e.g. the zero-filled supports of masked positions) would overflow an int8 count
+        in_support.scatter_reduce_(1, chunk_support_ids.clamp(0, vocab - 1), valid.to(torch.int8), "amax")
         norm_log_z = torch.logsumexp(z.masked_fill(in_support == 0, float("-inf")), dim=-1)
     else:
         norm_log_z = log_z
