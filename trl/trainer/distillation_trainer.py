@@ -1844,6 +1844,8 @@ class DistillationTrainer(_BaseTrainer):
             backbone = unwrapped_model.model
         else:
             backbone = unwrapped_model.base_model
+        if not self._is_vlm and "position_ids" in inspect.signature(backbone.forward).parameters:
+            model_inputs["position_ids"] = (attention_mask.cumsum(-1) - 1).clamp(min=0)
         with self.accelerator.autocast():
             last_hidden_state = backbone(**model_inputs).last_hidden_state
         # Exclude the last value: it corresponds to the next token pred
