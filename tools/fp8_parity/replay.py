@@ -180,7 +180,7 @@ def sensitivity(trainer, batch, recipe: str, rows: int, target_kl: float) -> dic
 
 def per_token_logps(trainer, batch) -> torch.Tensor:
     with torch.no_grad():
-        logps, _, _ = trainer._get_per_token_logps_and_entropies(
+        logps, _, _, _ = trainer._get_per_token_logps_and_entropies(
             trainer.model,
             torch.cat([batch["prompt_ids"], batch["completion_ids"]], dim=1),
             torch.cat([batch["prompt_mask"], batch["completion_mask"]], dim=1),

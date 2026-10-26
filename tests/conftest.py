@@ -191,6 +191,8 @@ def _make_server_tool_trainer(accelerator, num_samples):
     trainer.max_tool_calling_iterations = 1
     trainer.max_completion_length = 32
     trainer._is_vlm = False
+    trainer.score_centering = "off"
+    trainer.environment_factories = None
     trainer.vllm_generation = _make_server_generation(
         trainer.accelerator, max_completion_length=trainer.max_completion_length
     )
@@ -198,6 +200,7 @@ def _make_server_tool_trainer(accelerator, num_samples):
     def calculator(result):
         return result
 
+    trainer.tools = [calculator]
     trainer._sync_tool_dicts = [{"calculator": calculator} for _ in range(num_samples)]
     trainer._async_tool_dicts = [{} for _ in range(num_samples)]
     return trainer
@@ -208,7 +211,7 @@ def _encode_tool_result(messages):
     return [int(messages[-1]["content"])]
 
 
-def _decode_assistant_response(tokenizer, ids, prefix):
+def _decode_assistant_response(tokenizer, ids, prefix, tools=None):
     return {"role": "assistant", "content": str(ids[0])}
 
 
