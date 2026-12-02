@@ -1308,8 +1308,10 @@ class DistillationTrainer(_BaseTrainer):
             )
 
         else:
-            # Regular generation path: left-pad token IDs into tensors
-            prompt_tensors = [torch.tensor(ids) for ids in prompt_ids]
+            # Regular generation path: left-pad token IDs into tensors. A rank without prompts generates from a dummy
+            # prompt to stay in sync with other ranks.
+            num_prompts = len(prompt_ids)
+            prompt_tensors = [torch.tensor(ids) for ids in prompt_ids or [[self._tokenizer.pad_token_id]]]
             padded_ids = pad(
                 prompt_tensors,
                 padding_value=self._tokenizer.pad_token_id,
@@ -1382,7 +1384,7 @@ class DistillationTrainer(_BaseTrainer):
             completion_mask = (sequence_indices <= eos_idx.unsqueeze(1)).int()
             completion_ids = [
                 c[m].tolist() for c, m in zip(completion_ids.cpu(), completion_mask.bool().cpu(), strict=True)
-            ]
+            ][:num_prompts]
 
         return completion_ids
 
@@ -1457,12 +1459,8 @@ class DistillationTrainer(_BaseTrainer):
         tool_call_count = 0
         tool_failure_count = 0
         iteration_num = 0
-        # In vLLM server mode, and in colocate mode with tensor parallelism, generation gathers the prompts of several
-        # processes, so every process stays in the loop until no process has tool calls left. A process with no tool
-        # calls left generates from an empty list.
-        sync_processes = self.use_vllm and (self.vllm_mode == "server" or self.args.vllm_tensor_parallel_size > 1)
 
-        while (idxs_with_tool or sync_processes) and iteration_num < self.max_tool_calling_iterations:
+        while iteration_num < self.max_tool_calling_iterations:
             prompt_completion_tools = [prompts[i] for i in idxs_with_tool]  # select only prompts that need tool calls
             # Snapshot state so we can rollback tool results that would exceed max_completion_length
             completions_len_before = [len(completions[i]) for i in idxs_with_tool]
@@ -1552,12 +1550,10 @@ class DistillationTrainer(_BaseTrainer):
             prompt_completion_tool_ids = [
                 pct for pct, o in zip(prompt_completion_tool_ids, overlong, strict=True) if not o
             ]
-            # Checked after dropping the overlong tool results, which can empty every process
-            if sync_processes:
-                if not any(gather_object([bool(idxs_with_tool)])):
-                    break  # no process has tool calls left
-            elif not idxs_with_tool:
-                break  # all overlong, exit tool loop
+            # Generation involves collectives, so keep every rank in the loop while any rank has tool calls
+            num_pending = self.accelerator.gather(torch.tensor(len(idxs_with_tool), device=self.accelerator.device))
+            if num_pending.sum() == 0:
+                break
 
             # Filter images and multimodal fields to match the current subset (index into full batch).
             # Merge tool response images so the model can see visual feedback during generation.
