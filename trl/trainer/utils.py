@@ -912,9 +912,13 @@ def ppo_clip_gate(
     """
     unclipped = ratio if delta is None else ratio.clamp(max=delta)
     clipped = ratio.clamp(1 - epsilon_low, 1 + epsilon_high)
-    # Like their autograd, `clamp` passes the gradient strictly inside its bounds
-    unclipped_gate = torch.ones_like(ratio) if delta is None else (ratio < delta).float()
-    clipped_gate = ((ratio > 1 - epsilon_low) & (ratio < 1 + epsilon_high)).float()
+    # Like the autograd of `clamp`, which passes the gradient at its bounds before torch 2.14
+    if Version(torch.__version__) >= Version("2.14.0"):
+        above, below = torch.gt, torch.lt
+    else:
+        above, below = torch.ge, torch.le
+    unclipped_gate = torch.ones_like(ratio) if delta is None else below(ratio, delta).float()
+    clipped_gate = (above(ratio, 1 - epsilon_low) & below(ratio, 1 + epsilon_high)).float()
     unclipped, clipped = unclipped * advantages, clipped * advantages
     tie = (unclipped_gate + clipped_gate) / 2
     return torch.where(unclipped < clipped, unclipped_gate, torch.where(clipped < unclipped, clipped_gate, tie))
