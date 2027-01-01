@@ -1317,12 +1317,11 @@ class TestPPOClipGate(TrlTestCase):
     @pytest.mark.parametrize("advantage", [1.0, -1.0])
     def test_matches_autograd_of_the_surrogate(self, advantage, delta):
         # Ratios inside, on and outside the clipping bounds and delta
-        log_ratio = torch.tensor([0.5, 0.8, 0.9, 1.0, 1.2, 1.3, 1.5, 2.0]).log().requires_grad_()
-        ratio = log_ratio.exp()
+        ratio = torch.tensor([0.5, 0.8, 0.9, 1.0, 1.2, 1.3, 1.5, 2.0], requires_grad=True)
         unclipped = ratio if delta is None else torch.clamp(ratio, max=delta)
         torch.min(unclipped * advantage, torch.clamp(ratio, 0.8, 1.2) * advantage).sum().backward()
         gate = ppo_clip_gate(ratio.detach(), torch.tensor(advantage), 0.2, 0.2, delta)
-        torch.testing.assert_close(gate * ratio.detach() * advantage, log_ratio.grad)
+        torch.testing.assert_close(gate * advantage, ratio.grad)
 
     @pytest.mark.parametrize("delta", [None, 1.5])
     @pytest.mark.parametrize("advantage", [1.0, -1.0])
